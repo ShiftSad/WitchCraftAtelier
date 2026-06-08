@@ -1,0 +1,8 @@
+name: WitchCraft
+version: '${version}'
+
+main: br.com.vrosa.witchcraft.paper.WitchCraft
+api-version: '1.21.4'
+load: POSTWORLD
+
+authors: [ ShiftSad ]

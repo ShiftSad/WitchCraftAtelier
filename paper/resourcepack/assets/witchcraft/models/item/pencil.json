@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "witchcraft:item/pencil_body",
+    "layer1": "witchcraft:item/pencil_tip"
+  }
+}
