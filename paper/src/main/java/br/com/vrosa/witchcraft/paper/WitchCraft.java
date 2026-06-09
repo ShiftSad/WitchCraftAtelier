@@ -23,7 +23,7 @@ public final class WitchCraft extends JavaPlugin implements Listener {
     public void onEnable() {
         getServer().getPluginManager().registerEvents(this, this);
 
-        final SilverwoodPopulator populator = new SilverwoodPopulator(getLogger());
+        final SilverwoodPopulator populator = new SilverwoodPopulator();
         for (final World world : getServer().getWorlds()) {
             if (world.getEnvironment() == World.Environment.NORMAL) {
                 world.getPopulators().add(populator);

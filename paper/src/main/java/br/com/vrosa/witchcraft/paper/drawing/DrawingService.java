@@ -2,17 +2,26 @@ package br.com.vrosa.witchcraft.paper.drawing;
 
 import br.com.vrosa.airbrush.core.render.Curve;
 import br.com.vrosa.airbrush.platform.Pose;
+import br.com.vrosa.airbrush.platform.Vec3;
 import br.com.vrosa.witchcraft.paper.platform.BukkitWorldRef;
 import br.com.vrosa.witchcraft.paper.tool.Pencil;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextColor;
+import org.bukkit.Color;
 import org.bukkit.World;
+import org.bukkit.entity.ItemDisplay;
 import org.bukkit.entity.Player;
+import org.bukkit.persistence.PersistentDataType;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.joml.Vector3f;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -23,6 +32,7 @@ public final class DrawingService {
     private static final int SMOOTH_ITERATIONS = 2;
     private static final double INK_PER_AREA = 40.0;
     private static final int BAR_LENGTH = 20;
+    private static final double CONNECT_EPSILON = 1.0e-3;
 
     private final Map<UUID, DrawingSession> sessions = new HashMap<>();
     private final SurfaceRaycaster raycaster;
@@ -119,14 +129,75 @@ public final class DrawingService {
 
         final var points = Curve.chaikin(s.samples, SMOOTH_ITERATIONS);
         final var world = world(points.getFirst());
+        final var segments = new ArrayList<ItemDisplay>();
         for (int i = 0; i < points.size() - 1; i++) {
-            final var from = points.get(i);
-            final var to = points.get(i + 1);
-            if (!from.sameWorld(to)) continue;
-            final var segment = renderer.spawn(world, from.position(), s.rgb, true);
-            renderer.orient(segment, from, to.position(), s.width);
-            renderer.tag(segment, s.strokeId, s.rgb);
+            spawnSegment(segments, world, points.get(i), points.get(i + 1), s);
         }
+
+        final var component = connectedComponent(world, segments);
+        if (CircleDetector.isCircle(component.stream().map(DrawingService::toSegment).toList())) onCircle(player, component);
+    }
+
+    private @NotNull List<ItemDisplay> connectedComponent(@NotNull World world, @NotNull List<ItemDisplay> seed) {
+        final var visited = new HashSet<>(seed);
+        final var queue = new ArrayDeque<>(seed);
+        while (!queue.isEmpty()) {
+            final var current = queue.poll();
+            final var origin = position(current);
+            final double reach = segmentReach(current);
+            for (final var entity : world.getNearbyEntities(current.getLocation(), reach, reach, reach)) {
+                if (!(entity instanceof ItemDisplay display) || visited.contains(display)) continue;
+                if (!display.getPersistentDataContainer().has(SegmentKeys.STROKE_ID, PersistentDataType.STRING)) continue;
+                if (origin.distanceSquared(position(display)) > reach * reach) continue;
+                visited.add(display);
+                queue.add(display);
+            }
+        }
+        return List.copyOf(visited);
+    }
+
+    private static double segmentReach(@NotNull ItemDisplay segment) {
+        final var scale = segment.getTransformation().getScale();
+        return scale.z() + scale.x() + CONNECT_EPSILON;
+    }
+
+    private void spawnSegment(
+            @NotNull List<ItemDisplay> segments,
+            @NotNull World world,
+            @NotNull Pose from,
+            @NotNull Pose to,
+            @NotNull DrawingSession s) {
+        if (!from.sameWorld(to)) return;
+        final var segment = renderer.spawn(world, from.position(), s.rgb, true);
+        renderer.orient(segment, from, to.position(), s.width);
+        renderer.tag(segment, s.strokeId, s.rgb);
+        segments.add(segment);
+    }
+
+    private void onCircle(@NotNull Player player, @NotNull List<ItemDisplay> ring) {
+        player.sendMessage(Component.text("Círculo detectado!", NamedTextColor.LIGHT_PURPLE));
+        for (final var segment : ring) {
+            final Integer rgb = segment.getPersistentDataContainer().get(SegmentKeys.COLOR, PersistentDataType.INTEGER);
+            segment.setGlowing(true);
+            segment.setGlowColorOverride(Color.fromRGB((rgb == null ? 0 : rgb) & 0xFFFFFF));
+        }
+    }
+
+    private static @NotNull Vec3 position(@NotNull ItemDisplay segment) {
+        final var location = segment.getLocation();
+        return new Vec3(location.getX(), location.getY(), location.getZ());
+    }
+
+    private static @NotNull CircleDetector.Segment toSegment(@NotNull ItemDisplay segment) {
+        final var transformation = segment.getTransformation();
+        final double length = transformation.getScale().z();
+        final var forward = transformation.getLeftRotation().transform(new Vector3f(0f, 0f, 1f));
+        final var from = position(segment);
+        final var to = new Vec3(
+                from.x() + forward.x() * length,
+                from.y() + forward.y() * length,
+                from.z() + forward.z() * length);
+        return new CircleDetector.Segment(from, to, transformation.getScale().x());
     }
 
     private void cancel(@NotNull Player player, @NotNull DrawingSession s) {
